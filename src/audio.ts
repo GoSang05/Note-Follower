@@ -1,114 +1,79 @@
+import { MicrophoneProcessor, type MicrophoneState } from './microphone';
+import { defaultPitchOptions, type PitchOptions } from './pitch';
+import type { MicrophoneRequest, MicrophoneResult } from './microphone-worker';
+
 export type NoteCallback = (notes: number[]) => void;
-export interface InputConnection { stop(): void }
+export interface InputConnection { stop(): void; calibrate?(): void }
 
-/** Turns sustained spectral detections into new attacks. A decaying chord must
- * not consume more score events merely because one of its notes fades away. */
-export class OnsetGate {
-  private previousRms = 0;
-  private stableKey = '';
-  private stableCount = 0;
-  private sounding: number[] = [];
-  private attackAt = -Infinity;
-  private emittedAt = -Infinity;
-  private silentSince: number | undefined;
-  process(notes: number[], rms: number, at: number, threshold: number): number[] {
-    if (rms < threshold) {
-      this.silentSince ??= at;
-      if (at - this.silentSince > 85) { this.sounding = []; this.stableKey = ''; this.stableCount = 0; }
-      this.previousRms = rms; return [];
-    }
-    this.silentSince = undefined;
-    const key = notes.join(',');
-    this.stableCount = key === this.stableKey ? this.stableCount + 1 : 1;
-    this.stableKey = key;
-    if (rms > this.previousRms * 1.45 && at - this.emittedAt > 160) this.attackAt = at;
-    this.previousRms = rms;
-    if (!notes.length || this.stableCount < 2 || at - this.emittedAt <= 115) return [];
-    const added = notes.filter(p => !this.sounding.includes(p));
-    this.sounding = notes;
-    if (!added.length && at - this.attackAt >= 100) return [];
-    this.emittedAt = at; this.attackAt = -Infinity;
-    return added.length ? added : notes;
-  }
-}
-
-/** Harmonic matching pursuit on a linear magnitude spectrum. Experimental for
- * acoustic polyphony; MIDI remains the exact input for dense piano chords. */
-export function spectralPitches(db: Float32Array, sampleRate: number, fftSize: number, floor = -62): number[] {
-  const residual = Float32Array.from(db, v => Number.isFinite(v) && v > floor ? Math.pow(10, v / 20) : 0);
-  const binHz = sampleRate / fftSize;
-  const magnitude = (hz: number) => {
-    const bin = Math.round(hz / binHz);
-    return Math.max(residual[bin-1] || 0, residual[bin] || 0, residual[bin+1] || 0);
-  };
-  const found: number[] = [];
-  let first = 0;
-  for (let pass = 0; pass < 6; pass++) {
-    let best = -1, bestScore = 0, amplitude = 0;
-    for (let midi = 21; midi <= 108; midi++) {
-      if (found.includes(midi)) continue;
-      const hz = 440 * 2 ** ((midi - 69) / 12);
-      const fundamental = magnitude(hz);
-      if (fundamental < 10 ** (floor / 20)) continue;
-      let score = fundamental;
-      for (let h = 2; h <= 5; h++) score += Math.min(fundamental * 2, magnitude(hz * h)) / h;
-      // Penalize peaks sitting between two semitones (especially in low bass).
-      if (score > bestScore) { bestScore = score; best = midi; amplitude = fundamental; }
-    }
-    if (best < 0 || (pass && bestScore < first * .26)) break;
-    if (!pass) first = bestScore;
-    found.push(best);
-    const hz = 440 * 2 ** ((best - 69) / 12);
-    for (let h = 1; h <= 8; h++) {
-      const bin = Math.round(hz * h / binHz);
-      const subtract = h === 1 ? amplitude : Math.min(amplitude * 1.5 / h, magnitude(hz * h));
-      for (let d = -1; d <= 1; d++) if (bin + d >= 0 && bin + d < residual.length) residual[bin+d] = Math.max(0, residual[bin+d] - subtract);
-    }
-  }
-  return found.sort((a,b) => a-b);
-}
-
-export async function connectMicrophone(onNotes: NoteCallback, onLevel: (level: number) => void, threshold: () => number, onEnded: () => void): Promise<InputConnection> {
+export async function connectMicrophone(
+  onNotes: NoteCallback, onLevel: (level: number) => void,
+  sensitivityScale: () => number, onEnded: () => void,
+  options: () => PitchOptions = () => defaultPitchOptions,
+  onState: (state: MicrophoneState) => void = () => {},
+): Promise<InputConnection> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('마이크를 사용하려면 HTTPS 주소 또는 localhost로 접속해 주세요.');
   const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  const context = new AudioContextClass();
+  const context = new AudioContextClass({ latencyHint: 'interactive' });
   let stream: MediaStream;
   try {
     await context.resume();
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: {
+      echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 1 },
+    }, video: false });
   } catch (error) { await context.close(); throw error; }
   if (context.state !== 'running') { stream.getTracks().forEach(t => t.stop()); await context.close(); throw new Error('오디오가 일시 중지되었습니다. 시작 버튼을 다시 눌러 주세요.'); }
   const source = context.createMediaStreamSource(stream);
   const analyser = context.createAnalyser();
-  analyser.fftSize = 8192; analyser.smoothingTimeConstant = .15;
+  analyser.fftSize = 8192; analyser.smoothingTimeConstant = 0;
   source.connect(analyser); // No destination connection: no microphone feedback.
-  const spectrum = new Float32Array(analyser.frequencyBinCount);
-  const wave = new Float32Array(analyser.fftSize);
-  let frame = 0, stopped = false, lastPoll = 0;
-  const gate = new OnsetGate();
-  function poll(at: number) {
+  let wave = new Float32Array(analyser.fftSize);
+  const processor = new MicrophoneProcessor();
+  let frame = 0, stopped = false, lastPoll = -Infinity, busy = false, generation = 0;
+  let worker: Worker | undefined;
+  const deliver = (result: Pick<MicrophoneResult,'notes'|'level'|'state'>) => {
+    if(stopped) return;
+    onLevel(Math.min(1, result.level * 12)); onState(result.state);
+    if(result.notes.length) onNotes(result.notes);
+  };
+  try {
+    worker = new Worker(new URL('./microphone-worker.ts', import.meta.url), { type:'module' });
+    worker.onmessage = ({data}:MessageEvent<MicrophoneResult>) => {
+      if(stopped) return;
+      wave = data.wave; busy = false;
+      if(data.generation === generation) deliver(data);
+    };
+    worker.onerror = event => {
+      if(stopped) return;
+      event.preventDefault(); worker?.terminate(); worker = undefined;
+      wave = new Float32Array(analyser.fftSize); busy = false; processor.reset(); onState(processor.tracker.state);
+    };
+  } catch { worker = undefined; }
+  function poll() {
     if (stopped) return;
     frame = requestAnimationFrame(poll);
-    if (at - lastPoll < 32) return;
+    const at = context.currentTime * 1000;
+    if (at - lastPoll < 28 || busy) return;
     lastPoll = at;
     analyser.getFloatTimeDomainData(wave);
-    const rms = Math.sqrt(wave.reduce((sum,v) => sum + v*v, 0) / wave.length);
-    onLevel(Math.min(1, rms * 12));
-    let notes: number[] = [];
-    if (rms >= threshold()) { analyser.getFloatFrequencyData(spectrum); notes = spectralPitches(spectrum, context.sampleRate, analyser.fftSize); }
-    const attacks = gate.process(notes, rms, at, threshold());
-    if (attacks.length) onNotes(attacks);
+    if(worker) {
+      const message:MicrophoneRequest = { type:'frame',generation,wave,sampleRate:context.sampleRate,at,sensitivity:sensitivityScale(),options:options() };
+      busy = true; worker.postMessage(message,[wave.buffer]);
+    } else {
+      const result = processor.process(wave,context.sampleRate,at,sensitivityScale(),options());
+      deliver({notes:result.notes,level:result.analysis.rms,state:result.state});
+    }
   }
   stream.getAudioTracks().forEach(track => track.addEventListener('ended', () => { if (!stopped) { stop(); onEnded(); } }));
   const stateChanged = () => { if (!stopped && context.state === 'suspended') { stop(); onEnded(); } };
   context.addEventListener('statechange', stateChanged);
+  onState(processor.tracker.state);
   frame = requestAnimationFrame(poll);
   function stop() {
     if (stopped) return;
-    stopped = true; cancelAnimationFrame(frame); context.removeEventListener('statechange', stateChanged);
+    stopped = true; cancelAnimationFrame(frame); worker?.terminate(); context.removeEventListener('statechange', stateChanged);
     source.disconnect(); stream.getTracks().forEach(t => t.stop()); void context.close(); onLevel(0);
   }
-  return { stop };
+  return { stop, calibrate() { generation++; processor.reset(); worker?.postMessage({type:'reset'} satisfies MicrophoneRequest); onState(processor.tracker.state); } };
 }
 
 interface MidiPort extends EventTarget { name: string; state: string; onmidimessage: ((event: { data: Uint8Array }) => void) | null }
@@ -118,8 +83,7 @@ export async function connectMidi(onNotes: NoteCallback, onDevices: (names: stri
   if (!request) throw new Error('이 브라우저는 MIDI 입력을 지원하지 않습니다. 마이크를 사용하거나 Android·PC의 지원 브라우저에서 연결해 주세요.');
   const access = await request.call(navigator, { sysex: false });
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const batch = new Set<number>();
-  const ports = new Set<MidiPort>();
+  const batch = new Set<number>(), ports = new Set<MidiPort>();
   function bind() {
     ports.forEach(p => p.onmidimessage = null); ports.clear();
     const names: string[] = [];

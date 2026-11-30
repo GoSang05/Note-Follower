@@ -5,6 +5,8 @@ import { ScoreFollower } from './follower';
 import { connectMicrophone, connectMidi, type InputConnection } from './audio';
 import { Notation } from './notation';
 import { demoXml } from './demo';
+import type { MicrophoneState } from './microphone';
+import { defaultPitchOptions, type PitchOptions } from './pitch';
 
 const icon = (name: string, size = 20) => {
   const paths: Record<string,string> = {
@@ -23,7 +25,7 @@ const icon = (name: string, size = 20) => {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.music}</svg>`;
 };
 document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
-  <header class="app-header"><a class="brand" href="./" aria-label="Note Follower 홈"><span class="brand-symbol">${icon('music',24)}</span><span>note<span class="brand-light">follower</span><span class="beta">BETA</span></span></a><div class="header-actions"><span class="local-tag">${icon('leaf',16)} 기기 안에서만 듣고 분석해요</span><button id="install" class="text-button">앱 설치</button><button id="help" class="icon-button" aria-label="사용 방법">${icon('help')}</button></div></header>
+  <header class="app-header"><a class="brand" href="./" aria-label="Note Follower 홈"><span class="brand-symbol">${icon('music',24)}</span><span>note<span class="brand-light">follower</span><span class="beta">BETA</span></span></a><div class="header-actions"><span class="local-tag">${icon('leaf',16)} 기기 안에서만 듣고 분석해요</span><button id="apply-update" class="text-button" hidden>새 버전 적용</button><button id="install" class="text-button">앱 설치</button><button id="help" class="icon-button" aria-label="사용 방법">${icon('help')}</button></div></header>
   <main class="workspace"><aside class="sidebar"><div class="sidebar-top"><div class="eyebrow">MY PRACTICE ROOM</div><h1>나의 속도로,<br>한 음씩.</h1><p>악보가 당신의 연주를 기다려요.</p></div>
     <button id="upload" class="upload-button">${icon('upload')} 악보 불러오기<span>MusicXML · MXL</span></button><input id="file" type="file" accept=".musicxml,.xml,.mxl" hidden>
     <div class="section-label">나의 악보 <span id="library-count">01</span></div><button id="demo" class="piece active"><span class="piece-art">♬</span><span><strong>Ode to Joy</strong><small>Beethoven · 연습용 악보</small></span><span class="piece-selected">${icon('check',16)}</span></button><button id="saved" class="piece" hidden><span class="piece-art custom">♫</span><span><strong id="saved-title">내 악보</strong><small>불러온 MusicXML</small></span></button>
@@ -38,11 +40,11 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
         <div class="score-bottom"><div class="status-symbol" id="status-symbol">${icon('music',20)}</div><div class="status-copy" aria-live="polite" aria-atomic="true"><strong id="status-title">준비되면, 첫 음을 들려주세요</strong><span id="status-description">연습 시작을 누르면 연주를 듣기 시작해요.</span></div><div class="next-note"><small>다음 음</small><strong id="expected">E4</strong></div></div>
       </div>
       <div class="under-score"><div class="jump-control"><label for="measure">마디 이동</label><select id="measure" aria-label="연습 시작 마디"></select></div><span><strong id="played-count">0</strong>음 진행 <span class="stat-divider">/</span> <strong id="mistake-count">0</strong>곳 다시 연습</span><button id="sensitivity-toggle" class="text-button">마이크 감도</button></div>
-      <div id="sensitivity-panel" class="sensitivity" hidden><label for="sensitivity">입력 문턱 <input id="sensitivity" type="range" min="1" max="20" value="4"> <span id="threshold-label">보통</span></label><meter id="level" min="0" max="1" value="0" aria-label="마이크 입력 크기"></meter><p>조용한 곳에서 한 음씩 테스트해 주세요. 작은 소리를 놓치면 문턱을 낮추고, 소음에 반응하면 높여 주세요. 마이크의 화음 인식은 실험 기능입니다.</p></div>
+      <div id="sensitivity-panel" class="sensitivity" hidden><div class="mic-options"><label for="mic-mode">인식 방식 <select id="mic-mode"><option value="auto">악보에 맞게 자동</option><option value="single">한 음씩 · 선율</option><option value="chord">화음 · 실험</option></select></label><button id="calibrate" class="text-button">주변 소음 다시 측정</button></div><p id="mic-status" role="status">시작하면 주변 소음을 자동 측정해요.</p><label for="sensitivity">소음 문턱 <input id="sensitivity" type="range" min="1" max="20" value="4"> <span id="threshold-label">보통</span></label><meter id="level" min="0" max="1" value="0" aria-label="마이크 입력 크기"></meter><p>시작 후 약 1초는 건반을 누르지 마세요. 휴대폰을 피아노 옆의 안정된 곳에 두고 스피커·진동·건반 충격을 피하세요. 작은 타건을 놓치면 문턱을 낮추고, 주변 소리에 반응하면 높여 주세요. 화음·페달을 사용한 연주는 아직 실험 기능입니다.</p></div>
       <section class="keyboard-card"><div class="keyboard-heading"><div>${icon('piano',19)} <strong>건반 가이드</strong><span>초록 테두리가 다음 음이에요</span></div><span id="detected">입력 대기</span></div><div id="keyboard" class="keyboard" aria-label="체험용 피아노 건반"></div><p class="keyboard-caption">화면 건반은 ‘화면 건반 · 체험’을 선택하고 시작하면 연주할 수 있어요. 화음은 손가락을 함께 눌러 주세요.</p></section>
-      <footer class="practice-footer"><span>정해진 속도 없이, 연주하는 만큼만.</span><span>MusicXML 기반 피아노 연습실</span></footer>
+      <footer class="practice-footer"><span>정해진 속도 없이, 연주하는 만큼만.</span><span>Note Follower 0.2 · 어쿠스틱 인식 개선</span></footer>
     </section></main>
-  <dialog id="help-dialog"><div class="dialog-heading"><h2>나의 연주를 따라오는 악보</h2><button id="close-help" class="icon-button" aria-label="닫기">×</button></div><ol><li><strong>악보를 준비해요.</strong> 예제 곡으로 시작하거나 .musicxml, .xml, .mxl 파일을 불러오세요. 오른손·왼손은 보표 기준이며, 여러 파트 악보에서는 첫째·둘째 파트를 사용해요.</li><li><strong>입력을 선택해요.</strong> 마이크, 지원 브라우저의 MIDI 피아노, 또는 화면 건반으로 시작할 수 있어요. 마이크 화음 인식은 실험 단계예요. 정확한 양손 연습에는 MIDI 입력을 사용해 주세요.</li><li><strong>나의 속도로 연주해요.</strong> 음을 누르지 않으면 악보가 기다려요. 틀린 음은 빨간색으로 표시하고, 올바른 음을 누르면 다시 진행해요. 화음은 240 ms 안에 모두 눌러 주세요.</li><li><strong>계속 연주해도 괜찮아요.</strong> 현재 위치 뒤 16개 연주 지점 안에서 두 지점이 연속으로 일치하면 새 위치로 합류해요. 한 번의 우연한 일치로 건너뛰지 않아요. 더 멀리 이동하려면 마디 이동을 사용하세요.</li></ol><p>쉼표와 붙임줄은 새로운 타건을 요구하지 않아요. 반복기호는 적힌 순서대로 연습해요. 마디 이동과 손 변경은 연습 기록을 초기화해요.</p><p>휴대기기에서 마이크는 HTTPS 연결이 필요해요. MIDI 지원 여부는 브라우저에 따라 달라요. 마이크 음성과 악보를 서버로 전송하지 않아요. 기기를 잠그거나 앱을 벗어나면 연습이 일시 정지돼요.</p><div class="install-tip"><strong>홈 화면에 설치하기</strong><p>Android: 브라우저 메뉴의 ‘앱 설치’. iPhone·iPad: Safari 공유 메뉴의 ‘홈 화면에 추가’. 처음 접속한 뒤에는 앱과 예제 악보를 오프라인에서도 사용할 수 있어요.</p></div></dialog>
+  <dialog id="help-dialog"><div class="dialog-heading"><h2>나의 연주를 따라오는 악보</h2><button id="close-help" class="icon-button" aria-label="닫기">×</button></div><ol><li><strong>악보를 준비해요.</strong> 예제 곡으로 시작하거나 .musicxml, .xml, .mxl 파일을 불러오세요. 오른손·왼손은 보표 기준이며, 여러 파트 악보에서는 첫째·둘째 파트를 사용해요.</li><li><strong>입력을 선택해요.</strong> 마이크, 지원 브라우저의 MIDI 피아노, 또는 화면 건반으로 시작할 수 있어요. 마이크를 시작한 뒤 약 1초 동안은 건반을 누르지 마세요. 주변 소음을 자동 측정해요. 마이크 화음 인식은 실험 단계예요. 정확한 양손 연습에는 MIDI 입력을 사용해 주세요.</li><li><strong>나의 속도로 연주해요.</strong> 음을 누르지 않으면 악보가 기다려요. 틀린 음은 빨간색으로 표시하고, 올바른 음을 누르면 다시 진행해요. 화음은 240 ms 안에 모두 눌러 주세요.</li><li><strong>계속 연주해도 괜찮아요.</strong> 현재 위치 뒤 16개 연주 지점 안에서 두 지점이 연속으로 일치하면 새 위치로 합류해요. 한 번의 우연한 일치로 건너뛰지 않아요. 더 멀리 이동하려면 마디 이동을 사용하세요.</li></ol><p>쉼표와 붙임줄은 새로운 타건을 요구하지 않아요. 반복기호는 적힌 순서대로 연습해요. 마디 이동과 손 변경은 연습 기록을 초기화해요.</p><p>휴대기기에서 마이크는 HTTPS 연결이 필요해요. MIDI 지원 여부는 브라우저에 따라 달라요. 마이크 음성과 악보를 서버로 전송하지 않아요. 기기를 잠그거나 앱을 벗어나면 연습이 일시 정지돼요.</p><div class="install-tip"><strong>홈 화면에 설치하기</strong><p>Android: 브라우저 메뉴의 ‘앱 설치’. iPhone·iPad: Safari 공유 메뉴의 ‘홈 화면에 추가’. 처음 접속한 뒤에는 앱과 예제 악보를 오프라인에서도 사용할 수 있어요.</p></div></dialog>
   <div id="toast" class="toast" role="status" hidden></div>`;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -55,6 +57,7 @@ let running = false, connecting = false, loading = true;
 let generation = 0;
 let wakeLock: { release(): Promise<void> } | null = null;
 let lastNotes: number[] = [];
+let scorePitchOptions: PitchOptions = { ...defaultPitchOptions };
 let clearKeys: ReturnType<typeof setTimeout> | undefined;
 let screenTimer: ReturnType<typeof setTimeout> | undefined;
 const screenBatch = new Set<number>();
@@ -151,6 +154,22 @@ function update(scroll = true) {
 function setConnected(message: string, active: boolean) {
   $('connection-text').textContent = message; $('connection-dot').classList.toggle('connected', active);
 }
+function microphoneOptions(): PitchOptions {
+  const mode = ($('mic-mode') as HTMLSelectElement).value;
+  return { ...scorePitchOptions, polyphonic: mode === 'chord' || (mode === 'auto' && scorePitchOptions.polyphonic) };
+}
+function microphoneState(state: MicrophoneState) {
+  const messages = {
+    calibrating: '주변 소음 측정 중 · 약 1초 동안 건반을 누르지 마세요',
+    quiet: '마이크 준비됨 · 새 타건을 기다려요',
+    listening: '피아노 소리를 확인하고 있어요',
+    uncertain: '소리는 들리지만 음높이가 불명확해요 · 가까이 두거나 소음 문턱을 조정해 주세요',
+    clipping: '입력 소리가 너무 커요 · 휴대폰을 피아노에서 조금 멀리 두세요',
+  };
+  const message = messages[state.phase];
+  if ($('mic-status').textContent !== message) $('mic-status').textContent = message;
+  if ($('connection-text').textContent !== message) setConnected(message, state.phase !== 'calibrating');
+}
 function refreshControls() {
   const busy = loading || connecting;
   $('start').innerHTML = connecting ? '연결 중…' : running ? `${icon('pause',17)} 일시 정지` : `${icon('play',17)} 연습 시작`;
@@ -175,9 +194,8 @@ async function start() {
   try {
     let opened: InputConnection | null = null;
     if (input().value === 'mic') {
-      opened = await connectMicrophone(receive, value => { ($('level') as HTMLMeterElement).value = value; }, () => Number(($('sensitivity') as HTMLInputElement).value) / 1000,
-        () => { stop(); toast('마이크가 중단되어 일시 정지했어요. 시작을 눌러 다시 연결해 주세요.'); });
-      setConnected('마이크 연결됨 · 한 음씩 연주해 보세요', true);
+      opened = await connectMicrophone(receive, value => { ($('level') as HTMLMeterElement).value = value; }, () => Number(($('sensitivity') as HTMLInputElement).value) / 4,
+        () => { stop(); toast('마이크가 중단되어 일시 정지했어요. 시작을 눌러 다시 연결해 주세요.'); }, microphoneOptions, microphoneState);
     } else if (input().value === 'midi') {
       opened = await connectMidi(receive, names => setConnected(names.length ? names.join(' · ') : 'MIDI 피아노를 연결해 주세요', names.length > 0));
     } else setConnected('화면 건반 체험 중 · 아래 건반을 눌러 보세요', true);
@@ -200,6 +218,12 @@ async function load(xml: string, isSaved = false) {
     const next = parseScore(xml, hand().value as Hand);
     await notation.load(next);
     score = next; currentXml = xml; follower = new ScoreFollower(score.events);
+    const pitches = score.events.flatMap(e => e.pitches);
+    scorePitchOptions = {
+      polyphonic: score.events.some(e => e.pitches.length > 1),
+      minMidi: Math.max(21, pitches.reduce((a,b) => Math.min(a,b),108) - 12),
+      maxMidi: Math.min(108, pitches.reduce((a,b) => Math.max(a,b),21) + 12),
+    };
     if (getZoom() !== 1) notation.render(score.events, getZoom());
     $('score-title').textContent = score.title; $('score-composer').textContent = score.composer;
     $('notice').textContent = score.notices.join(' '); $('notice').hidden = !score.notices.length;
@@ -238,6 +262,14 @@ hand().onchange = async () => {
 };
 $('measure').onchange = () => { stop(); const index = follower.events.findIndex(e => e.measureIndex === Number(($('measure') as HTMLSelectElement).value)); follower.reset(index); update(); };
 $('zoom').onchange = () => { notation.render(score.events, getZoom()); update(false); };
+$('calibrate').onclick = () => {
+  if (running && input().value === 'mic') { follower.clearEvidence(); connection?.calibrate?.(); }
+  else toast('마이크 입력으로 연습을 시작한 뒤 다시 측정할 수 있어요.');
+};
+$('mic-mode').onchange = () => {
+  follower?.clearEvidence();
+  if (running && input().value === 'mic') connection?.calibrate?.();
+};
 $('sensitivity-toggle').onclick = () => $('sensitivity-panel').hidden = !$('sensitivity-panel').hidden;
 $('sensitivity').oninput = () => { const value = Number(($('sensitivity') as HTMLInputElement).value); $('threshold-label').textContent = value < 4 ? '낮음' : value > 10 ? '높음' : '보통'; };
 $('help').onclick = () => ($('help-dialog') as HTMLDialogElement).showModal();
@@ -264,7 +296,12 @@ interface InstallEvent extends Event { prompt(): Promise<void> }
 let installPrompt: InstallEvent | undefined;
 window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); installPrompt = event as InstallEvent; });
 $('install').onclick = () => { if (installPrompt) { void installPrompt.prompt(); installPrompt = undefined; } else ($('help-dialog') as HTMLDialogElement).showModal(); };
-registerSW({ onNeedRefresh() { toast('새 버전이 준비됐어요. 연습을 마친 뒤 앱을 다시 열어 업데이트해 주세요.'); }, onOfflineReady() { toast('오프라인 사용 준비가 끝났어요.'); } });
+const updateSW = registerSW({
+  immediate: true,
+  onNeedRefresh() { $('apply-update').hidden = false; toast('인식 개선 버전이 준비됐어요. 새 버전 적용을 눌러 주세요.'); },
+  onOfflineReady() { toast('오프라인 사용 준비가 끝났어요.'); },
+});
+$('apply-update').onclick = () => { stop(); void updateSW(true); };
 try { savedXml = localStorage.getItem('nf-score') || ''; } catch { /* Storage may be disabled. */ }
 showSaved();
 void load(currentXml).catch(error => { toast(`악보를 준비하지 못했어요: ${error.message}`); $('loading').textContent = '악보를 불러오지 못했어요. 새로고침해 주세요.'; $('loading').hidden = false; });
