@@ -1,5 +1,6 @@
-export interface Capture { sampleRate:number; stop():Promise<void> }
-export async function captureAudio(onChunk:(chunk:Float32Array)=>void,onEnded:()=>void):Promise<Capture>{
+export interface CaptureTime { endTime:number }
+export interface Capture { sampleRate:number; readonly currentTime:number; stop():Promise<void> }
+export async function captureAudio(onChunk:(chunk:Float32Array,time:CaptureTime)=>void,onEnded:()=>void):Promise<Capture>{
   if(!navigator.mediaDevices?.getUserMedia)throw new Error('HTTPS 주소의 최신 브라우저에서 마이크를 열어 주세요.');
   const context=new AudioContext({latencyHint:'interactive'});
   let stream:MediaStream|undefined;
@@ -21,16 +22,16 @@ export async function captureAudio(onChunk:(chunk:Float32Array)=>void,onEnded:()
       try{
         await context.audioWorklet.addModule(new URL('./capture-worklet.js?no-inline',import.meta.url).href);
         const worklet=new AudioWorkletNode(context,'note-follower-capture');
-        worklet.port.onmessage=({data}:MessageEvent<Float32Array>)=>{if(!stopped)onChunk(data);};node=worklet;
+        worklet.port.onmessage=({data}:MessageEvent<{samples:Float32Array;endTime:number}>)=>{if(!stopped)onChunk(data.samples,{endTime:data.endTime});};node=worklet;
       }catch{ /* Older mobile browsers can expose AudioWorklet but reject its module. */ }
     }
     if(!node){
       const fallback=context.createScriptProcessor(2048,1,1);
-      fallback.onaudioprocess=event=>{if(!stopped)onChunk(new Float32Array(event.inputBuffer.getChannelData(0)));};node=fallback;
+      fallback.onaudioprocess=event=>{if(!stopped)onChunk(new Float32Array(event.inputBuffer.getChannelData(0)),{endTime:event.playbackTime||context.currentTime});};node=fallback;
     }
     const mute=context.createGain();mute.gain.value=0;source.connect(node);node.connect(mute).connect(context.destination);
     stream.getAudioTracks().forEach(t=>t.addEventListener('ended',()=>{if(!stopped){void stop();onEnded();}}));
-    return{sampleRate:context.sampleRate,stop};
+    return{sampleRate:context.sampleRate,get currentTime(){return context.currentTime;},stop};
   }catch(error){await stop();throw error;}
 }
 export function wavBlob(samples:Float32Array,sampleRate:number):Blob{

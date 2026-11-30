@@ -7,7 +7,7 @@ const script={onaudioprocess:null as ((event:{inputBuffer:{getChannelData:(chann
 const addModule=vi.fn(async()=>{throw new Error('worklet unavailable');});
 const permission=vi.fn(async()=>({getTracks:()=>[track],getAudioTracks:()=>[track]}));
 class ContextFake {
-  state='running';sampleRate=48000;audioWorklet={addModule};
+  state='running';sampleRate=48000;currentTime=.512;audioWorklet={addModule};
   resume=async()=>{};close=closed;
   createMediaStreamSource=()=>({connect,disconnect});
   createScriptProcessor=()=>script;
@@ -23,7 +23,7 @@ describe('local microphone capture and cleanup',()=>{
     const chunk=vi.fn();const capture=await captureAudio(chunk,vi.fn());
     expect(addModule).toHaveBeenCalled();expect(capture.sampleRate).toBe(48000);
     script.onaudioprocess?.({inputBuffer:{getChannelData:()=>new Float32Array([.1,.2])}});
-    expect(chunk).toHaveBeenCalledTimes(1);await capture.stop();
+    expect(chunk).toHaveBeenCalledTimes(1);expect(chunk.mock.calls[0][1]).toEqual({endTime:.512});expect(capture.currentTime).toBe(.512);await capture.stop();
     expect(track.stop).toHaveBeenCalled();expect(closed).toHaveBeenCalled();expect(script.onaudioprocess).toBeNull();
   });
   it('closes the audio context if permission is rejected',async()=>{

@@ -5,7 +5,7 @@ class NoteFollowerCapture extends AudioWorkletProcessor {
     for(let i=0;i<channels[0].length;i++){
       let value=0;for(const channel of channels)value+=channel[i]/channels.length;
       this.buffer[this.cursor++]=value;
-      if(this.cursor===this.buffer.length){this.port.postMessage(this.buffer,[this.buffer.buffer]);this.buffer=new Float32Array(2048);this.cursor=0;}
+      if(this.cursor===this.buffer.length){this.port.postMessage({samples:this.buffer,endTime:(currentFrame+i+1)/sampleRate},[this.buffer.buffer]);this.buffer=new Float32Array(2048);this.cursor=0;}
     }
     return true;
   }

@@ -4,11 +4,12 @@ import { registerSW } from 'virtual:pwa-register';
 import { AiClient } from './ai/client';
 import { captureAudio,wavBlob,type Capture } from './ai/capture';
 import { resample,scoreNotes,WINDOW_SAMPLES,SAMPLE_RATE } from './ai/notes';
+import { LiveChunkClock,LiveNoteLedger,displayDelayMs } from './ai/live-timing';
 import { noteName } from './score';
-import type { Backend,DetectedNote,EngineInfo,ExpectedNote,InferenceResult,ModelVariant,Scores } from './ai/types';
+import type { Backend,EngineInfo,ExpectedNote,InferenceResult,ModelVariant,Scores } from './ai/types';
 
 document.querySelector('#lab')!.innerHTML=`
-<header class="lab-header"><a class="lab-brand" href="./">♪ <strong>notefollower</strong></a><span>AI LAB · 0.3</span><a href="./">악보 연습으로 돌아가기</a></header>
+<header class="lab-header"><a class="lab-brand" href="./">♪ <strong>notefollower</strong></a><span>AI LAB · 0.3.1</span><a href="./">악보 연습으로 돌아가기</a></header>
 <main class="lab-main"><div class="lab-intro"><span class="lab-eyebrow">FIND THE RIGHT MODEL FOR YOUR PIANO</span><h1>내 피아노로, 직접 비교해요.</h1><p>빠르기, 용량, 놓친 음까지. 같은 소리를 AI에 들려주고 내 휴대폰에서 확인하세요.</p></div>
 <section class="lab-models" aria-label="비교할 AI 모델"><article><span class="lab-tag">정확도 기준 후보</span><h2>Basic Pitch · 원본</h2><strong id="size-original">0.92 MB</strong><p>Spotify의 사전학습된 다성음 인식 모델.<br>화음과 반복 타건을 독립적으로 검출해요.</p></article><article><span class="lab-tag">용량 절약 후보</span><h2>Basic Pitch · 압축본</h2><strong id="size-int8">0.35 MB</strong><p>같은 모델의 가중치를 8비트로 저장했어요.<br>다운로드가 작아지고 정확도는 달라질 수 있어요.</p></article></section>
 <p class="lab-footnote">표시는 모델 파일 합계입니다. 추론 엔진은 첫 실행에 별도로 불러와요. 압축본도 실행할 때는 float32로 복원되므로 연산량·실행 메모리가 줄어드는 모델은 아닙니다.</p>
@@ -161,15 +162,22 @@ function errorText(error:unknown){return error instanceof Error&&error.name==='N
 async function live(){
   if(phase!=='idle')return;phase='live';refresh();const attempt=++generation;
   const variant=$<HTMLSelectElement>('live-model').value as ModelVariant,selectedBackend=backend(),settings=thresholds();
-  let ring=new Float32Array(1),filled=0,captured=0,ready=false,startTime=0;
-  const seen:DetectedNote[]=[];$('live-log').replaceChildren();$<HTMLAudioElement>('playback').pause();
+  let ring=new Float32Array(1),filled=0,ready=false,analyzedEnd=-Infinity;
+  const clock=new LiveChunkClock(),ledger=new LiveNoteLedger();$('live-log').replaceChildren();$<HTMLAudioElement>('playback').pause();
+  $('live-notes').textContent='연주 대기';$('live-time').textContent='—';$('live-delay').textContent='—';
   $('live-status').textContent='모델을 준비하고 있어요. 준비 완료가 표시되면 연주해 주세요.';
   try{
-    const opened=await captureAudio(chunk=>{
+    const opened=await captureAudio((chunk,time)=>{
       if(attempt!==generation||!ready)return;
-      if(!captured)startTime=performance.now()/1000-chunk.length/(capture?.sampleRate||44100);
+      if(!capture)return;
+      const timing=clock.accept(chunk.length,capture.sampleRate,time.endTime,capture.currentTime);
+      if(!timing.accepted){
+        if(capture.currentTime-time.endTime>.35)$('live-status').textContent='오디오 전달이 밀려 오래된 입력을 건너뛰었어요. 반복되면 다른 실행 방식을 시험해 주세요.';
+        return;
+      }
+      if(timing.reset){ring.fill(0);filled=0;}
       const length=Math.min(chunk.length,ring.length);ring.copyWithin(0,length);ring.set(chunk.subarray(chunk.length-length),ring.length-length);
-      filled=Math.min(ring.length,filled+length);captured+=chunk.length;
+      filled=Math.min(ring.length,filled+length);
       const rms=Math.sqrt(chunk.reduce((sum,v)=>sum+v*v,0)/chunk.length);$<HTMLMeterElement>('mic-level').value=Math.min(1,rms*12);
     },()=>void cancel('마이크 연결이 중단되었어요.'));
     if(attempt!==generation){await opened.stop();return;}capture=opened;ring=new Float32Array(Math.ceil(opened.sampleRate*2.1));
@@ -180,23 +188,22 @@ async function live(){
       if(attempt!==generation||!client||!capture)return;
       try{
         if(filled/capture.sampleRate<.3){liveTimer=setTimeout(()=>void tick(),100);return;}
-        const rate=capture.sampleRate,endTime=captured/rate;
+        const rate=capture.sampleRate,endTime=clock.endTime;
+        if(endTime===undefined){liveTimer=setTimeout(()=>void tick(),100);return;}
+        if(endTime<=analyzedEnd){liveTimer=setTimeout(()=>void tick(),100);return;}
+        analyzedEnd=endTime;
         const recent=resample(ring.subarray(ring.length-filled),rate),window=new Float32Array(WINDOW_SAMPLES);
         const tail=recent.subarray(Math.max(0,recent.length-WINDOW_SAMPLES));window.set(tail,WINDOW_SAMPLES-tail.length);
         const offset=endTime-WINDOW_SAMPLES/SAMPLE_RATE;
         const result=await client.infer(window,settings,true);
         if(attempt!==generation)return;
         $('live-time').textContent=ms(result.inferenceMs);
-        const fresh:DetectedNote[]=[];
-        for(const note of result.notes){
-          const candidate={...note,start:note.start+offset,end:note.end+offset};
-          if(candidate.start<0||seen.some(n=>n.midi===candidate.midi&&Math.abs(n.start-candidate.start)<.1))continue;
-          seen.push(candidate);fresh.push(candidate);
-          const item=document.createElement('li');item.textContent=`${candidate.start.toFixed(2)}초 · ${noteName(candidate.midi)} · ${Math.round(candidate.confidence*100)}%`;$('live-log').prepend(item);
+        const fresh=ledger.accept(result.notes,offset,endTime,clock.origin??0);
+        for(const candidate of fresh){
+          const item=document.createElement('li');item.textContent=`${(candidate.start-(clock.origin??0)).toFixed(2)}초 · ${noteName(candidate.midi)} · ${Math.round(candidate.confidence*100)}%`;$('live-log').prepend(item);
         }
         while($('live-log').children.length>24)$('live-log').lastElementChild?.remove();
-        while(seen.length&&seen[0].start<endTime-10)seen.shift();
-        if(fresh.length){$('live-notes').textContent=fresh.map(n=>noteName(n.midi)).join(' · ');const newest=Math.max(...fresh.map(n=>n.start));$('live-delay').textContent=ms(Math.max(0,(performance.now()/1000-startTime-newest)*1000));}
+        if(fresh.length){$('live-notes').textContent=fresh.map(n=>noteName(n.midi)).join(' · ');const newest=Math.max(...fresh.map(n=>n.start));$('live-delay').textContent=ms(displayDelayMs(capture.currentTime,newest));}
         liveTimer=setTimeout(()=>void tick(),180);
       }catch(error){if(attempt===generation)await cancel(errorText(error));}
     }
@@ -222,7 +229,7 @@ $('audio-file').onchange=async()=>{
 };
 for(const id of ['onset','frame'])$(id).oninput=()=>$(id+'-value').textContent=Number($<HTMLInputElement>(id).value).toFixed(2);
 $('export').onclick=()=>{
-  const data={version:'0.3.0',createdAt:new Date().toISOString(),userAgent:navigator.userAgent,clip:clipName,groundTruth:expected||null,thresholds:testedThresholds,rows};
+  const data={version:'0.3.1',createdAt:new Date().toISOString(),userAgent:navigator.userAgent,clip:clipName,groundTruth:expected||null,thresholds:testedThresholds,rows};
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
   const link=document.createElement('a');link.href=url;link.download='note-follower-model-test.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
