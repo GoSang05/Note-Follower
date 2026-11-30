@@ -1,15 +1,17 @@
 {
   "name": "note-follower",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
-    "build": "tsc --noEmit && vite build",
+    "dev": "node scripts/prepare-models.mjs && vite --host 0.0.0.0",
+    "build": "node scripts/prepare-models.mjs && tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0",
     "test": "vitest run"
   },
   "dependencies": {
+    "@tensorflow/tfjs": "4.22.0",
+    "@tensorflow/tfjs-backend-wasm": "4.22.0",
     "fflate": "^0.8.2",
     "opensheetmusicdisplay": "^1.9.2",
     "workbox-window": "^7.4.0"

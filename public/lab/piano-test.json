@@ -1,0 +1,39 @@
+{
+  "name": "실제 피아노 · 반복음·선율·화음",
+  "seconds": 6,
+  "sampleRate": 22050,
+  "expected": [
+    {
+      "midi": 60,
+      "start": 0.35
+    },
+    {
+      "midi": 60,
+      "start": 1.05
+    },
+    {
+      "midi": 63,
+      "start": 1.75
+    },
+    {
+      "midi": 66,
+      "start": 2.45
+    },
+    {
+      "midi": 69,
+      "start": 3.15
+    },
+    {
+      "midi": 60,
+      "start": 4.3
+    },
+    {
+      "midi": 63,
+      "start": 4.3
+    },
+    {
+      "midi": 66,
+      "start": 4.3
+    }
+  ]
+}

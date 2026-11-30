@@ -1,0 +1,12 @@
+The piano-test.wav fixture is derived from Salamander Grand Piano V3 recordings
+by Alexander Holm, distributed by Tone.js, licensed CC BY 3.0 Unported.
+Original: https://github.com/sfzinstruments/SalamanderGrandPiano
+MP3 source: https://tonejs.github.io/audio/salamander/
+License: https://creativecommons.org/licenses/by/3.0/
+Full license: LICENSE
+
+Note Follower decoded, downmixed, resampled, trimmed, faded, volume matched and
+combined the C4, Ds4, Fs4 and A4 recordings into a labeled 6 second test phrase.
+The benchmark is a small controlled example, not a real-phone accuracy rating.
+No endorsement by the original author is implied.
+Reproduction: node scripts/prepare-lab-fixture.mjs

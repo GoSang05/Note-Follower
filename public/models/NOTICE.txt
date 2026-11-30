@@ -1,0 +1,14 @@
+Basic Pitch model: Copyright 2022 Spotify AB.
+Original source: https://github.com/spotify/basic-pitch-ts/tree/main/model
+License: Apache License 2.0. Full text in LICENSE next to this file.
+
+basic-pitch/model.json and group1-shard1of1.bin are unmodified upstream files.
+basic-pitch-int8/model.json and weights.bin were modified by Note Follower:
+large float32 tensors are stored with per-tensor uint8 quantization. This is a
+download compression experiment, not a retrained model or integer inference.
+TFJS dequantizes weights into float32 at load time. Accuracy may change.
+Reproduction: node scripts/prepare-models.mjs
+Hashes and exact sizes: manifest.json
+
+TensorFlow.js and its WASM runtime are Copyright The TensorFlow Authors,
+licensed under Apache License 2.0: https://github.com/tensorflow/tfjs

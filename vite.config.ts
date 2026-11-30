@@ -3,6 +3,13 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
   base: './',
+  worker: { format:'es' },
+  build: {
+    rollupOptions: {
+      input:{app:'index.html',lab:'model-lab.html'},
+      output:{manualChunks(id){if(id.includes('@tensorflow'))return 'ai-tensorflow';}},
+    },
+  },
   plugins: [VitePWA({
     registerType: 'prompt',
     includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png'],
@@ -20,6 +27,11 @@ export default defineConfig({
         { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
       ],
     },
-    workbox: { globPatterns: ['**/*.{js,css,html,svg,webmanifest,musicxml}'], maximumFileSizeToCacheInBytes: 8000000 },
+    workbox: {
+      globPatterns: ['**/*.{js,css,html,svg,webmanifest,musicxml}'],
+      globIgnores:['**/ai-*.js','**/models/**','**/ai-runtime/**'],
+      maximumFileSizeToCacheInBytes: 8000000,
+      runtimeCaching:[{urlPattern:({url})=>url.origin===self.location.origin&&(/\/(models|ai-runtime|lab)\//.test(url.pathname)||/\/assets\/ai-/.test(url.pathname)),handler:'CacheFirst',options:{cacheName:'note-follower-ai-v0.3.0',expiration:{maxEntries:30,maxAgeSeconds:2592000},cacheableResponse:{statuses:[200]}}}],
+    },
   })],
 });

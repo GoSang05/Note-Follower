@@ -1,0 +1,25 @@
+{
+  "source": "https://github.com/spotify/basic-pitch-ts/tree/main/model",
+  "models": {
+    "original": {
+      "group1-shard1of1.bin": {
+        "bytes": 742392,
+        "sha256": "b142a95737a52e1e412d5f92e73d8bb80dfe8d04941acc0702f11f4524fb377c"
+      },
+      "model.json": {
+        "bytes": 174537,
+        "sha256": "1ed1aaee3409ec1dc098c8b01f430c0911f6fe9412e7af8086750f9e8f302f68"
+      }
+    },
+    "int8": {
+      "model.json": {
+        "bytes": 167106,
+        "sha256": "5aefad5b6e538f648cadb208a471ab2c2491dc9062edc05e382a784ae16f85c5"
+      },
+      "weights.bin": {
+        "bytes": 187782,
+        "sha256": "f17d4c92e332ae6b88bc0594d71b1d4dae7e5b8d492e5320e363ebc86423bcc7"
+      }
+    }
+  }
+}
